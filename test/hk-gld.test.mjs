@@ -105,3 +105,39 @@ test('fabric facts are invariant under unrelated private metadata in both langua
   for(const path of ['hk?party=a','hk/feed.json?privateQuote=1','hk/follow?bidIntent=1','hk/atom.xml?paid=1'])
     assert.equal((await run(path,only())).status,400);
 });
+const {bindScan}=gl.default??gl;
+const scanned={...snapshot(),bodyDigest:'a'.repeat(64)};
+const receipt={schema:'hk-gld-preview-v1',observedAt:p.reviewedAt,sha256:scanned.bodyDigest,ids:[ids[0]]};
+test('strict receipt mode rejects a missing receipt, replay against another XML and invented fields',()=>{
+  assert.equal(bindScan(scanned,undefined,false),scanned);
+  for(const raw of [undefined,'','not-json',JSON.stringify(receipt)+' ',...[
+    {ids:[]},{ids:[ids[0],ids[0]]},{ids:['not-reviewed']},{sha256:'b'.repeat(64)},
+    {observedAt:'2026-12-28T11:39:00Z'},{observedAt:'2026-12-28T11:51:00Z'},
+    {schema:'other'},{paid:true},{raw:'private'}].map(o=>JSON.stringify({...receipt,...o}))])
+    assert.throws(()=>bindScan(scanned,raw,true));
+  assert.throws(()=>bindScan(scanned,'',false));
+});
+test('receipt only narrows the reviewed set in every view, never discloses the source digest',async()=>{
+  const good=bindScan(scanned,JSON.stringify(receipt),true);
+  const held=bindScan(scanned,JSON.stringify({...receipt,ids:[ids[1]]}),true);
+  const get=async(path,s)=>hkResponse(path.split('/'),new URL('https://test.invalid/opportunities/'+path),
+    (status,body)=>({status,body}),async()=>s,()=>now);
+  for(const path of ['hk','zh/hk','hk/'+ids[0],'zh/hk/'+ids[0],'hk/feed.json','hk/atom.xml','hk/follow']){
+    const res=await get(path,good);
+    assert.equal(res.status,200);
+    assert.ok(!res.body.includes(scanned.bodyDigest));
+    assert.equal((await get(path,held)).status,503);
+  }
+  assert.equal(JSON.parse((await get('hk/feed.json',good)).body).verification,'source_and_receipt');
+  assert.equal(JSON.parse((await get('hk/feed.json',scanned)).body).verification,'source_only');
+  for(const change of [{status:'S'},{hold:true},{fingerprint:'changed'}])
+    assert.equal(screen({...good,records:snapshot(change).records},now).items.length,0);
+});
+test('receipt expires during a cache hit at three hours or Hong Kong midnight',()=>{
+  for(const [observedAt,limit] of [[p.reviewedAt,'2026-12-28T14:40:12Z'],['2026-12-28T15:55:00Z','2026-12-28T16:00:00Z']]){
+    const end=Date.parse(limit);
+    const s=bindScan({...scanned,checkedAt:new Date(end-1000).toISOString()},JSON.stringify({...receipt,observedAt}),true);
+    assert.equal(screen(s,end-1).items[0].validUntil,new Date(end).toISOString());
+    assert.throws(()=>screen(s,end));
+  }
+});

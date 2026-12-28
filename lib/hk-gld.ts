@@ -43,7 +43,29 @@ function hkt(s:string){
   return local+'+08:00';
 }
 type Evidence={fingerprint:string,issued:string,deadline:string,status:string,hold:boolean};
-export type Snapshot={generatedAt:string,checkedAt:string,records:Map<string,Evidence>};
+export type Snapshot={generatedAt:string,checkedAt:string,records:Map<string,Evidence>; bodyDigest?:string; scan?:{ids:string[];observedAt:string}};
+
+// This operator-only receipt may narrow the reviewed set. It cannot add
+// summaries, enable indexing or open the closed production route.
+export function bindScan(s:Snapshot,raw:string|undefined,required:boolean):Snapshot {
+  if(raw===undefined&&!required)return s;
+  check(raw&&raw.length<512);
+  const proof=JSON.parse(raw);
+  const {schema,observedAt,sha256,ids:allowed}=proof;
+  check(schema==='hk-gld-preview-v1' && typeof sha256==='string' && /^[0-9a-f]{64}$/.test(sha256)
+    && sha256===s.bodyDigest && typeof observedAt==='string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(observedAt)
+    && new Date(observedAt).toISOString()===observedAt.replace('Z','.000Z')
+    && Date.parse(observedAt)>=Math.max(Date.parse(s.generatedAt),Date.parse(provenance.reviewedAt))
+    && Date.parse(observedAt)<=Date.parse(s.checkedAt)
+    && Array.isArray(allowed)&&allowed.length>0&&allowed.every((id,i)=>ids.includes(id)&&(!i||id>allowed[i-1]))
+    && JSON.stringify({schema,observedAt,sha256,ids:allowed})===raw);
+  return {...s,scan:{ids:allowed,observedAt}};
+}
+function receiptExpiry(s:Snapshot){
+  if(!s.scan)return Infinity;
+  const t=Date.parse(s.scan.observedAt), day=86400000, offset=8*3600000;
+  return Math.min(t+180*60000,(Math.floor((t+offset)/day)+1)*day-offset);
+}
 
 export function parseListing(xml:string,checkedAt:string):Snapshot {
   check(Buffer.byteLength(xml)<=max);
@@ -92,12 +114,14 @@ export function parseListing(xml:string,checkedAt:string):Snapshot {
 export function inWindow(now:number){return Date.parse(provenance.reviewedAt)<=now&&now<Date.parse(provenance.reviewUntil);}
 export function screen(snapshot:Snapshot,now:number){
   const generated=Date.parse(snapshot.generatedAt), checked=Date.parse(snapshot.checkedAt);
-  check(inWindow(now)&&generated>=Date.parse('2026-12-28T13:56:23+08:00')&&generated<=checked&&checked<=now&&now-checked<90000&&now-generated<=age);
+  const expires=receiptExpiry(snapshot);
+  check(now<expires&&inWindow(now)&&generated>=Date.parse('2026-12-28T13:56:23+08:00')&&generated<=checked&&checked<=now&&now-checked<90000&&now-generated<age);
   const gone=new Set<string>();
   const items=reviewed.flatMap(({pin,...copy})=>{
     const record=snapshot.records.get(copy.ref);
     if(!record)return [];
     if(record.status==='L'||Date.parse(record.deadline)<=now){gone.add(copy.id);return [];}
+    if(snapshot.scan&&!snapshot.scan.ids.includes(copy.id))return [];
     if(record.status!=='I'||record.hold||record.fingerprint!==pin||Date.parse(record.issued)>generated)return [];
     // Only public facts. Never join a customer, bid or matching ledger into this route.
     const {id,ref,category,buyer,buyerZh,sourceUrl}=copy;
@@ -105,7 +129,7 @@ export function screen(snapshot:Snapshot,now:number){
     return [{id,ref,category,buyer,buyerZh,sourceUrl,en:facts(copy.en),zh:facts(copy.zh),country:'HK',timezone:'Asia/Hong_Kong',issued:record.issued,deadline:record.deadline,
       status:'issued',eligibility:null,independentLot:null,payment:null,value:null,fee:null,
       gates:{freePreview:true,paid:false,outreach:false},...provenance,generatedAt:snapshot.generatedAt,checkedAt:snapshot.checkedAt,
-      validUntil:new Date(Math.min(Date.parse(record.deadline),Date.parse(provenance.reviewUntil),generated+age,checked+90000)).toISOString()}];
+      validUntil:new Date(Math.min(Date.parse(record.deadline),Date.parse(provenance.reviewUntil),generated+age,checked+90000,expires)).toISOString()}];
   });
   return {items,gone};
 }
@@ -114,15 +138,17 @@ async function refresh():Promise<Snapshot>{
   const response=await fetch(provenance.xml,{redirect:'error',cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(18000)});
   check(response.status===200&&response.url===provenance.xml&&/^(?:text|application)\/xml(\s*;|$)/i.test(response.headers.get('content-type')||'')&&response.body);
   const reader=response.body.getReader(), decoder=new TextDecoder('utf-8',{fatal:true});
+  const digest=createHash('sha256');
   let data='',bytes=0;
   try{
     for(;;){
       const part=await reader.read();
       if(part.done)break;
       bytes+=part.value.byteLength;check(bytes<=max);
+      digest.update(part.value);
       data+=decoder.decode(part.value,{stream:true});
     }
-    return parseListing(data+decoder.decode(),new Date().toISOString());
+    return {...parseListing(data+decoder.decode(),new Date().toISOString()),bodyDigest:digest.digest('hex')};
   }finally{await reader.cancel();}
 }
 // A hold is sticky across refreshes within the running instance. A shared
@@ -151,5 +177,7 @@ export async function listing(){
     pending??=refresh().then(s=>verify(s,Date.now())).finally(()=>{pending=undefined;});
     cache=await pending;
   }
-  return cache;
+  // Recheck the binding even on an in-process cache hit. No request
+  // parameter selects this mode or supplies the receipt.
+  return bindScan(cache,process.env.OPPORTUNITY_HK_SCAN,process.env.OPPORTUNITY_HK_SCAN_REQUIRED!==undefined);
 }

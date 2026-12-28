@@ -32,7 +32,7 @@ export async function hkResponse(parts:string[],url:URL,respond:Respond,read=lis
   const rows=result.items.filter(x=>detail?key===x.id:!category||x.category===category);
   if(detail&&!rows.length||!result.items.length)return wait();
   const filter=category?'?category='+category:'', feed=hk+'/atom.xml'+filter;
-  if(json)return respond(200,JSON.stringify({...p,preview:true,generatedAt:source.generatedAt,checkedAt:source.checkedAt,
+  if(json)return respond(200,JSON.stringify({...p,preview:true,verification:source.scan?'source_and_receipt':'source_only',generatedAt:source.generatedAt,checkedAt:source.checkedAt,
     warning:'Only recently flagged changes are visible. Recheck the official notice. Eligibility, payment and split bidding unverified.',
     items:rows}),'application/json');
   if(rss)return respond(200,atom(rows,feed,source.generatedAt),'application/atom+xml');
@@ -74,6 +74,7 @@ export async function hkResponse(parts:string[],url:URL,respond:Respond,read=lis
     '<nav><a href="'+base+'"><b>SeekAPI</b> / '+t('Hong Kong','香港')+'</a>'+link(other,t('繁體中文','English'))+'</nav><main>'+
     (key?link(base,t('← All notices','← 全部公告')):'')+'<h1>'+esc(title)+'</h1>'+content+
     '<p class="muted">'+t('XML generated ','XML 生成於 ')+when(source.generatedAt)+t(' · Checked ',' · 核對於 ')+esc(source.checkedAt)+
+    (source.scan?t(' · Scan receipt matched',' · 已比對掃描回執'):t(' · Official feed only',' · 僅核對官方資料源'))+
     t(' · Review expires ',' · 複核有效至 ')+esc(p.reviewUntil)+'</p></main><footer><p>'+esc(t(p.attribution,p.attributionZh))+'</p>'+
     link(p.dataset,'DATA.GOV.HK')+link(p.xml,t('Official XML','官方 XML'))+link(p.terms,t('Terms of use','使用條款'))+link(hk+'/feed.json'+scope,'JSON')+'</footer></body></html>';
   return respond(200,body,'text/html');
