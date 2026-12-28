@@ -99,7 +99,10 @@ export function screen(snapshot:Snapshot,now:number){
     if(!record)return [];
     if(record.status==='L'||Date.parse(record.deadline)<=now){gone.add(copy.id);return [];}
     if(record.status!=='I'||record.hold||record.fingerprint!==pin||Date.parse(record.issued)>generated)return [];
-    return [{...copy,country:'HK',timezone:'Asia/Hong_Kong',issued:record.issued,deadline:record.deadline,
+    // Only public facts. Never join a customer, bid or matching ledger into this route.
+    const {id,ref,category,buyer,buyerZh,sourceUrl}=copy;
+    const facts=({title,quantity,use,delivery}:typeof copy.en)=>({title,quantity,use,delivery});
+    return [{id,ref,category,buyer,buyerZh,sourceUrl,en:facts(copy.en),zh:facts(copy.zh),country:'HK',timezone:'Asia/Hong_Kong',issued:record.issued,deadline:record.deadline,
       status:'issued',eligibility:null,independentLot:null,payment:null,value:null,fee:null,
       gates:{freePreview:true,paid:false,outreach:false},...provenance,generatedAt:snapshot.generatedAt,checkedAt:snapshot.checkedAt,
       validUntil:new Date(Math.min(Date.parse(record.deadline),Date.parse(provenance.reviewUntil),generated+age,checked+90000)).toISOString()}];

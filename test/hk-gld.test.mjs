@@ -85,3 +85,23 @@ test('production cannot open GLD through the existing snapshot or demo approval 
     }
   }finally{process.env=old;}
 });
+
+test('fabric facts are invariant under unrelated private metadata in both languages and feeds',async()=>{
+  const record={...row,issued:'2026-12-24T00:00:00+08:00',deadline:'2027-02-03T12:00:00+08:00',
+    fingerprint:'277116e1c822e0dfc0430735edaa547d2122ed7dcfd62f0cde1d95f2e1351871'};
+  const only=(extra={})=>snapshot({},{records:new Map([['PTCSQ00626',{...record,...extra}]])});
+  const extra={privateQuote:'DO_NOT_PUBLISH',bidIntent:'DO_NOT_PUBLISH',customer:'DO_NOT_PUBLISH',
+    paid:true,outreach:true,eligibility:true,independentLot:true,fee:12345,party:'DO_NOT_PUBLISH'};
+  const item=JSON.parse((await run('hk/feed.json',only(extra))).body).items[0];
+  assert.equal(item.ref,'PTCSQ00626');
+  assert.deepEqual(item.gates,{freePreview:true,paid:false,outreach:false});
+  for(const field of ['eligibility','independentLot','fee','value','payment'])assert.equal(item[field],null);
+  for(const url of ['hk','zh/hk','hk/'+item.id,'zh/hk/'+item.id,'hk/atom.xml?category=fabric','hk/feed.json','hk/follow']){
+    const actual=await run(url,only(extra));
+    assert.equal(actual.status,200);
+    assert.deepEqual(actual,await run(url,only()));
+    assert.doesNotMatch(actual.body,/DO_NOT_PUBLISH|checkout|sandbox|fingerprint|mandate|<form/i);
+  }
+  for(const path of ['hk?party=a','hk/feed.json?privateQuote=1','hk/follow?bidIntent=1','hk/atom.xml?paid=1'])
+    assert.equal((await run(path,only())).status,400);
+});
