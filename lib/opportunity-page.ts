@@ -1,8 +1,8 @@
 import {siteUrl} from './site';
 import {root,type Item,type Mode} from './opportunities';
 
-const esc=(x:unknown)=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
-const css=`
+export const esc=(x:unknown)=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;");
+export const css=`
 *{box-sizing:border-box}body{background:#f5f6f8;color:#131720;font:16px/1.6 system-ui,sans-serif;margin:0;overflow-wrap:anywhere}
 nav,main,footer{width:min(1080px,92%);margin:auto}nav,footer,.line,form{display:flex;align-items:center;justify-content:space-between;gap:15px;flex-wrap:wrap}
 nav,footer{padding:21px 0}nav{border-bottom:1px solid #d7dae1}nav b{font-size:20px;letter-spacing:-.04em}
@@ -55,6 +55,6 @@ export function page(all:Item[], rows:Item[], id:string, zh:boolean, mode:Mode, 
     (demo?'<div class="note">'+t('Fictional example · No live tender or payment','虚构演示 · 非真实采购 · 不收款')+'</div>':'')+
     '<nav><a href="'+base+'"><b>SeekAPI</b> / '+t('Suppliers','供应商')+'</a><a href="'+root+(zh?'':'/zh')+tail+'">'+t('简体中文','English')+'</a></nav>'+
     '<main>'+(id?'<a href="'+base+'">← '+t('All opportunities','全部商机')+'</a>':'')+'<h1>'+esc(title)+'</h1><p style="margin-bottom:22px">'+esc(intro)+'</p>'+body+'</main>'+
-    '<footer>SeekAPI Technology Limited <a href="'+root+'/feed.json">JSON feed</a><a href="'+root+'/openapi.json">OpenAPI</a>'+
+    '<footer>SeekAPI Technology Limited '+(demo?'<a href="'+base+'/hk">'+t('Hong Kong · free notice preview','香港免费公告预览')+'</a>':'')+'<a href="'+root+'/feed.json">JSON feed</a><a href="'+root+'/openapi.json">OpenAPI</a>'+
     (demo?'':'<span>Contains public sector information licensed under the <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/">Open Government Licence v3.0</a>.</span>')+'</footer></body></html>';
 }

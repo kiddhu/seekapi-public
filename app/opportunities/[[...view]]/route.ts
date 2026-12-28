@@ -1,3 +1,4 @@
+import {hkResponse} from '@/lib/hk-opportunity-page';
 import snapshot from '@/data/opportunities.json';
 import {isPublicProduction,siteUrl} from '@/lib/site';
 import {api,available,exampleSnapshot,mapXml,readSnapshot,root,type Mode,type Snapshot} from '@/lib/opportunities';
@@ -18,6 +19,10 @@ export async function GET(req:Request,ctx:Context) {
       ...(!index?{'X-Robots-Tag':'noindex, nofollow, noarchive'}:{}),...extra}});
   }
   if(mode==='closed') return response(404,'Not found');
+  if(parts[0]==='hk'||parts[0]==='zh'&&parts[1]==='hk'){
+    if(mode!=='preview'&&mode!=='local')return response(404,'Not found');
+    return hkResponse(parts,url,response);
+  }
   let s:Snapshot, set:ReturnType<typeof readSnapshot>;
   try {
     s=mode==='preview'?exampleSnapshot():local?JSON.parse(process.env.OPPORTUNITY_SAMPLE||'null'):snapshot;
