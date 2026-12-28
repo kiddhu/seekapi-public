@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {siteUrl} from './site';
 
 type Copy = Record<'title'|'summary'|'eligibility'|'risks'|'delivery'|'payment'|'lot',string>;
@@ -47,6 +48,20 @@ export function readSnapshot(s:Snapshot,mode:Mode,now:number){
   const active=s.items.filter(x=>!gone.has(x.id) && now>=Date.parse(x.checkedAt)
     && now-Date.parse(x.checkedAt)<86400000).sort((a,b)=>Date.parse(a.deadline)-Date.parse(b.deadline));
   return {active,gone,ids};
+}
+// A release binds the reviewed snapshot and review time. An old environment
+// value cannot authorize a replacement dataset or an expired rollback.
+export function releaseDigest(s:Snapshot,issued:string) {
+  const canonical=(x:unknown):unknown=>Array.isArray(x)?x.map(canonical):
+    x && typeof x==='object'?Object.fromEntries(Object.entries(x).sort(([a],[b])=>a<b?-1:a>b?1:0)
+      .map(([k,v])=>[k,canonical(v)])):x;
+  return createHash('sha256').update(JSON.stringify(canonical({issued,snapshot:s}))).digest('hex');
+}
+export function available(s:Snapshot,issued:string,approval:string,now:number) {
+  if(!timestamp(issued) || now<Date.parse(issued) || now-Date.parse(issued)>=86400000
+      || s.items.length<10 || s.items.length>50 || approval!==releaseDigest(s,issued))return false;
+  const then=readSnapshot(s,'published',Date.parse(issued));
+  return then.active.length===s.items.length && readSnapshot(s,'published',now).active.length>0;
 }
 export function exampleSnapshot():Snapshot {
   // An explicitly fictional training case with no actual buying organisation.

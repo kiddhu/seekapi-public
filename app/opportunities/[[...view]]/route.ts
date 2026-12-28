@@ -1,15 +1,15 @@
 import snapshot from '@/data/opportunities.json';
 import {isPublicProduction,siteUrl} from '@/lib/site';
-import {api,exampleSnapshot,mapXml,readSnapshot,root,type Mode,type Snapshot} from '@/lib/opportunities';
+import {api,available,exampleSnapshot,mapXml,readSnapshot,root,type Mode,type Snapshot} from '@/lib/opportunities';
 import {page} from '@/lib/opportunity-page';
 
 export const dynamic='force-dynamic';
 type Context={params:Promise<{view?:string[]}>};
 export async function GET(req:Request,ctx:Context) {
   const url=new URL(req.url), parts=(await ctx.params).view??[];
-  const local=!process.env.VERCEL && process.env.OPPORTUNITY_LOCAL==='1';
+  const local=!process.env.VERCEL && process.env.VERCEL_ENV!=='production' && process.env.OPPORTUNITY_LOCAL==='1';
   const mode:Mode=local?'local':process.env.VERCEL_ENV==='preview'?'preview':
-    isPublicProduction && process.env.OPPORTUNITY_APPROVED==='1'?'published':'closed';
+    isPublicProduction && process.env.OPPORTUNITY_APPROVED?'published':'closed';
   const demo=mode!=='published';
   function response(status:number,body:string,type='text/plain',index=false,extra:Record<string,string>={}){
     return new Response(body,{status,headers:{'Content-Type':type+'; charset=utf-8','Cache-Control':'no-store',
@@ -26,6 +26,10 @@ export async function GET(req:Request,ctx:Context) {
   const zh=parts[0]==='zh';
   if(parts.length>(zh?2:1)) return response(404,'Not found');
   const key=parts[zh?1:0]||'';
+  if(set.gone.has(key))return response(410,'This lot is no longer available.');
+  if(!demo && !available(s,process.env.OPPORTUNITY_REVIEWED_AT||'',process.env.OPPORTUNITY_APPROVED||'',Date.now())){
+    return response(503,'Pending source recheck','text/plain',false,{'Retry-After':'3600'});
+  }
   const q=url.searchParams;
   const rows=set.active.filter(r=>(!q.get('country')||r.country===q.get('country'))&&
     (!q.get('category')||r.category===q.get('category')));
@@ -44,7 +48,6 @@ export async function GET(req:Request,ctx:Context) {
     }
   }
   if(key){
-    if(set.gone.has(key))return response(410,'This lot is no longer available.');
     const target=Object.hasOwn(s.aliases,key)?s.aliases[key]:undefined;
     if(target && set.active.some(r=>r.id===target))return response(301,'Moved','text/plain',false,{Location:root+(zh?'/zh':'')+'/'+target});
     if(!set.ids.has(key))return response(404,'Not found');

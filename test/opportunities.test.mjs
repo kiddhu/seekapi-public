@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as listing from '../lib/opportunities.ts';
-const {exampleSnapshot,readSnapshot,mapXml,api}=listing.default??listing;
+const {available,releaseDigest,exampleSnapshot,readSnapshot,mapXml,api}=listing.default??listing;
 import * as rendering from '../lib/opportunity-page.ts';
 const {page}=rendering.default??rendering;
 const now=Date.parse('2030-01-02T12:00:00Z');
@@ -29,4 +29,19 @@ test('preview non-indexable, production canonical and sitemap partitions',()=>{
   assert.match(ready,/金额未知/);assert.match(mapXml(Array(501).fill(a[0])),/sitemap-2/);
   assert.equal((mapXml(Array(501).fill(a[0]),2).match(/<loc>/g)||[]).length,2);
   assert.ok(api.paths['/opportunities/feed.json'].get);
+});
+
+test('production batch bound to reviewed content and time, stale or absent snapshots are unavailable',()=>{
+  const issued=new Date(now).toISOString();
+  const s=exampleSnapshot(), sample=s.items[0];
+  s.items=Array.from({length:10},(_,i)=>({...sample,id:String(i+1).padStart(16,'0'),
+    sourceUrl:sample.sourceUrl.replace('tenders.example','www.find-tender.service.gov.uk')}));
+  const proof=releaseDigest(s,issued);
+  assert.equal(available(s,issued,proof,now),true);
+  assert.equal(available(s,issued,proof,now+86400000),false);
+  assert.equal(available(s,issued,proof,Date.parse(sample.checkedAt)+86400000),false);
+  s.items[0].category='changed';
+  assert.equal(available(s,issued,proof,now),false);
+  s.items=[];
+  assert.equal(available(s,issued,releaseDigest(s,issued),now),false);
 });
