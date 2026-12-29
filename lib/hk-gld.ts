@@ -1,5 +1,6 @@
 // Review applies only to independent bilingual summaries. No source text is returned by the parser.
 import {createHash} from 'node:crypto';
+import {scanReader} from './hk-scan-reader';
 import {SaxesParser} from 'saxes';
 
 export const provenance={
@@ -170,14 +171,38 @@ export function guard(){
     return {...snapshot,records};
   };
 }
-const verify=guard();
-let cache:Snapshot|undefined,pending:Promise<Snapshot>|undefined;
-export async function listing(){
-  if(!cache||Date.now()-Date.parse(cache.checkedAt)>=90000){
-    pending??=refresh().then(s=>verify(s,Date.now())).finally(()=>{pending=undefined;});
-    cache=await pending;
-  }
-  // Recheck the binding even on an in-process cache hit. No request
-  // parameter selects this mode or supplies the receipt.
-  return bindScan(cache,process.env.OPPORTUNITY_HK_SCAN,process.env.OPPORTUNITY_HK_SCAN_REQUIRED!==undefined);
+// Share only the verified public XML projection. Never cache affirmative scan authority.
+// A slow source fetch is followed by a second read to catch a superseding failure.
+export function createListing(readXML=refresh,clock=Date.now){
+  const verify=guard();
+  let lastScan=0;
+  const withdrawn=new Set<string>();
+  let cache:Snapshot|undefined,pending:Promise<Snapshot>|undefined;
+  return async(read=scanReader(process.env))=>{
+    let raw=await read();
+    const sampled=raw===undefined ? 0 : Date.parse(JSON.parse(raw).observedAt);
+    const now=clock();
+    check(Number.isFinite(sampled) && sampled<=now && sampled>=lastScan);
+    if(!cache || now-Date.parse(cache.checkedAt)>=90000 || sampled>Date.parse(cache.checkedAt)){
+      pending??=readXML().then(s=>verify(s,clock())).finally(()=>{pending=undefined;});
+      cache=await pending;
+      if(raw!==undefined){
+        const again=await read();
+        check(again!==undefined && Date.parse(JSON.parse(again).observedAt)>=sampled);
+        raw=again;
+      }
+    }
+    const bound=bindScan(cache,raw,raw!==undefined);
+    screen(bound,clock());
+    if(bound.scan){
+      // Reject an earlier response arriving late or an unexplained expansion.
+      // Only a new reviewed version can re-admit a withdrawn ID.
+      const observed=Date.parse(bound.scan.observedAt);
+      check(observed>=lastScan && !bound.scan.ids.some(id=>withdrawn.has(id)));
+      lastScan=observed;
+      for(const id of ids)if(!bound.scan.ids.includes(id))withdrawn.add(id);
+    }
+    return bound;
+  };
 }
+export const listing=createListing();
